@@ -31,7 +31,7 @@ export function getActionStatus<E = Error, T extends Exome = any, R = any>(
 		return cached;
 	}
 
-	const status: ActionStatus<E, R> = {
+	const status: ActionStatus = {
 		loading: false,
 		error: false,
 		response: undefined,
