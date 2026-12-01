@@ -11,23 +11,39 @@ on:
         required: true
         type: string
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    outputs:
+      package_sha256: ${{ steps.package.outputs.sha256 }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 24
-      - run: npm install --global npm@11
+          node-version: 24.11.1
       - run: npm ci
-      - run: npm install react preact vue
       - run: npm run build
       - run: npm run lint
       - run: npm test
       - run: npm run e2e
+      - name: Pack tested package
+        id: package
+        run: |
+          mkdir release
+          npm pack ./dist --pack-destination release
+          mv release/exome-*.tgz release/exome.tgz
+          echo "sha256=$(sha256sum release/exome.tgz | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Upload tested package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: npm-package
+          path: release/exome.tgz
+          if-no-files-found: error
 
   publish-npm:
     needs: test
@@ -36,18 +52,21 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 24
+          node-version: 24.11.1
           registry-url: https://registry.npmjs.org/
-      - run: npm install --global npm@11
-      - run: npm ci
-      - run: npm install react preact vue
-      - run: npm run build
-      - run: npm publish --provenance --access public ./dist
+      - name: Download tested package
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: npm-package
+          path: release
+      - name: Verify tested package
+        env:
+          EXPECTED_PACKAGE_SHA256: ${{ needs.test.outputs.package_sha256 }}
+        run: |
+          printf '%s  %s\n' "$EXPECTED_PACKAGE_SHA256" release/exome.tgz | sha256sum --check --strict
+      - run: npm publish --provenance --access public ./release/exome.tgz
 
   publish-jsr:
     if: github.event_name == 'push'
