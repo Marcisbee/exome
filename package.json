@@ -15,7 +15,7 @@
     "coverage": "c8 --check-coverage npm test",
     "declarations": "tsc --declarationDir dist --emitDeclarationOnly --declaration",
     "postbuild": "cat package.json | sed '/\\\"devDependencies\\\"/,/}/ d; /^$/d' | sed 's/\\.\\/dist\\//\\.\\//g' > ./dist/package.json && cp README.md dist && cp LICENSE dist",
-    "test:adapters": "npm run build && node --conditions=browser scripts/test-adapters.mjs"
+    "test:adapters": "npm run build && node --conditions=browser scripts/test-adapters.mjs && node scripts/test-solid-ssr.mjs"
   },
   "repository": {
     "type": "git",

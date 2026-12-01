@@ -6,7 +6,7 @@ import {
 	updateAll,
 } from "exome";
 
-const loadableExomes: Record<string, typeof Exome> = {};
+const loadableExomes = new Map<string, typeof Exome>();
 
 /**
  * For `loadState`` to know what stores to build instances from, we must make sure we register them.
@@ -22,7 +22,7 @@ export const registerLoadable = (config: Record<string, any>): void => {
 	Object.keys(config).forEach((key) => {
 		config[key].prototype[exomeName] = key;
 
-		loadableExomes[key] = config[key];
+		loadableExomes.set(key, config[key]);
 	});
 };
 
@@ -65,7 +65,7 @@ export const loadState = (store: Exome, state: string): any => {
 			}
 
 			const [name] = localId.split("-");
-			const StoreExome = loadableExomes[name];
+			const StoreExome = loadableExomes.get(name);
 
 			if (!StoreExome) {
 				throw new Error(
