@@ -306,6 +306,126 @@ test("creates proper instances with circular state", () => {
 	assert.is(target.persons[0].friends[0], target.persons[0]);
 });
 
+test("rejects unsafe root properties without changing the store", () => {
+	class Store extends Exome {
+		public count = 1;
+
+		public increment() {
+			this.count += 1;
+		}
+
+		public get doubled() {
+			return this.count * 2;
+		}
+
+		public set doubled(value: number) {
+			this.count = value / 2;
+		}
+	}
+
+	const unsafeProperties = [
+		'"__proto__":{"polluted":true}',
+		'"prototype":{}',
+		'"constructor":null',
+		'"increment":null',
+		'"doubled":10',
+		'"unknown":true',
+	];
+
+	for (const unsafeProperty of unsafeProperties) {
+		const target = new Store();
+		const prototype = Object.getPrototypeOf(target);
+		const state = `{"$$exome_id":"Store-1","count":2,${unsafeProperty}}`;
+
+		assert.throws(() => loadState(target, state));
+		assert.equal(target.count, 1);
+		assert.is(Object.getPrototypeOf(target), prototype);
+		assert.instance(target, Store);
+		assert.instance(target.increment, Function);
+		assert.equal(target.doubled, 2);
+	}
+});
+
+test("rejects unsafe first-seen nested state before changing the root", () => {
+	class Person extends Exome {
+		public name = "default";
+	}
+	class Store extends Exome {
+		public status = "original";
+		public person: Person | undefined = undefined;
+	}
+
+	registerLoadable({ Person });
+
+	const target = new Store();
+	const state = `{"$$exome_id":"Store-1","status":"changed","person":{"$$exome_id":"Person-1","name":"John","__proto__":{}}}`;
+
+	assert.throws(() => loadState(target, state));
+	assert.equal(target.status, "original");
+	assert.is(target.person, undefined);
+	assert.instance(target, Store);
+});
+
+test("rejects unsafe repeated-id state before changing the root", () => {
+	class Person extends Exome {
+		public name = "default";
+
+		public rename() {}
+	}
+	class Store extends Exome {
+		public status = "original";
+		public people: Person[] = [];
+	}
+
+	registerLoadable({ Person });
+
+	const target = new Store();
+	const state = JSON.stringify({
+		$$exome_id: "Store-1",
+		status: "changed",
+		people: [
+			{ $$exome_id: "Person-1", name: "John" },
+			{ $$exome_id: "Person-1", rename: null },
+		],
+	});
+
+	assert.throws(() => loadState(target, state));
+	assert.equal(target.status, "original");
+	assert.equal(target.people, []);
+	assert.instance(target, Store);
+});
+
+test("loads declared state while preserving actions and shared references", () => {
+	class Person extends Exome {
+		public name = "default";
+
+		public rename(name: string) {
+			this.name = name;
+		}
+	}
+	class Store extends Exome {
+		public people: Person[] = [];
+		public selected: Person | undefined = undefined;
+	}
+
+	registerLoadable({ Person });
+
+	const target = new Store();
+	const state = JSON.stringify({
+		$$exome_id: "Store-1",
+		people: [{ $$exome_id: "Person-1", name: "John" }],
+		selected: { $$exome_id: "Person-1" },
+	});
+
+	loadState(target, state);
+
+	assert.instance(target.people[0], Person);
+	assert.is(target.selected, target.people[0]);
+	assert.instance(target.people[0].rename, Function);
+	target.people[0].rename("Jane");
+	assert.equal(target.people[0].name, "Jane");
+});
+
 test("preserves bulk store identities and values across save/load with repeated entropy", () => {
 	class Todo extends Exome {
 		constructor(public title = "") {
