@@ -1,8 +1,9 @@
+import { spawnSync } from "node:child_process";
 import proxyquire from "proxyquire";
 import { suite } from "uvu";
 import assert from "uvu/assert";
 
-import { Exome, addMiddleware, getExomeId, update } from "./exome.ts";
+import { Exome, addMiddleware, update } from "./exome.ts";
 import { middleware } from "./middleware.ts";
 
 const { getActionStatus } = proxyquire
@@ -10,7 +11,6 @@ const { getActionStatus } = proxyquire
 	.load<typeof import("./utils.ts")>("./utils.ts", {
 		exome: {
 			Exome,
-			getExomeId,
 			addMiddleware,
 			update,
 		},
@@ -18,10 +18,6 @@ const { getActionStatus } = proxyquire
 
 {
 	const test = suite("getActionStatus");
-
-	test.before.each(() => {
-		middleware.splice(0, 100);
-	});
 
 	test("exports `getActionStatus`", () => {
 		assert.ok(getActionStatus);
@@ -51,6 +47,25 @@ const { getActionStatus } = proxyquire
 		assert.not(test1run1_1 === test2run1_1);
 	});
 
+	test("uses one shared middleware for all statuses", () => {
+		class TestStore extends Exome {
+			public async run1() {}
+			public async run2() {}
+		}
+		const initialMiddlewareCount = middleware.length;
+		const test1 = new TestStore();
+		const test2 = new TestStore();
+		const statuses = [
+			getActionStatus(test1, "run1"),
+			getActionStatus(test1, "run2"),
+			getActionStatus(test2, "run1"),
+		];
+
+		assert.equal(middleware.length, initialMiddlewareCount);
+		for (const status of statuses) status.unsubscribe();
+		assert.equal(middleware.length, initialMiddlewareCount);
+	});
+
 	test("returns same instance if not unsubscribed", () => {
 		class TestStore extends Exome {
 			public async run() {}
@@ -64,6 +79,20 @@ const { getActionStatus } = proxyquire
 		const test1run_2 = getActionStatus(test1, "run");
 
 		assert.not(test1run_1 === test1run_2);
+	});
+
+	test("unsubscribe is idempotent and preserves replacement statuses", () => {
+		class TestStore extends Exome {
+			public async run() {}
+		}
+		const test1 = new TestStore();
+		const original = getActionStatus(test1, "run");
+
+		original.unsubscribe();
+		const replacement = getActionStatus(test1, "run");
+		original.unsubscribe();
+
+		assert.ok(getActionStatus(test1, "run") === replacement);
 	});
 
 	test("returns loading status", async () => {
@@ -170,6 +199,50 @@ const { getActionStatus } = proxyquire
 			JSON.stringify(test1.status),
 			`{"loading":false,"error":false,"response":"Poop"}`,
 		);
+	});
+
+	test.run();
+}
+
+{
+	const test = suite("getActionStatus lifecycle");
+
+	test("does not retain transient stores", () => {
+		const result = spawnSync(
+			process.execPath,
+			[
+				"--expose-gc",
+				"-r",
+				"esbuild-register",
+				"-e",
+				`
+			const assert = require("node:assert/strict");
+			const exome = require("./src/exome.ts");
+			const { getActionStatus } = require("proxyquire").noCallThru()
+				.load("./src/utils.ts", { exome });
+			class Store extends exome.Exome {
+				run() { return { store: this }; }
+			}
+			(async () => {
+				let retired = new Store();
+				getActionStatus(retired, "run");
+				retired.run();
+				const ref = new WeakRef(retired);
+				await Promise.resolve();
+				retired = null;
+				for (let i = 0; i < 100; i++) {
+					await new Promise(resolve => setTimeout(resolve, 10));
+					global.gc();
+					if (!ref.deref()) break;
+				}
+				assert.equal(ref.deref(), undefined, "action status retained the unused store");
+			})().catch(error => { console.error(error); process.exitCode = 1; });
+			`,
+			],
+			{ encoding: "utf8", timeout: 15000 },
+		);
+
+		assert.is(result.status, 0, result.stderr || String(result.error));
 	});
 
 	test.run();
