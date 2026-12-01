@@ -10,10 +10,7 @@ interface ActionStatus<E = any, R = any> {
 	unsubscribe: () => void;
 }
 
-const actionStatusCache = new WeakMap<
-	Exome,
-	Map<PropertyKey, ActionStatus>
->();
+const actionStatusCache = new WeakMap<Exome, Map<PropertyKey, ActionStatus>>();
 const actionStatusIndex = new WeakMap<ActionStatus, number>();
 
 addMiddleware((instance, targetAction) => {
