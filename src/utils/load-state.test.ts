@@ -98,6 +98,46 @@ test("throws error if class is missing", () => {
 	assert.throws(() => loadState(target, state));
 });
 
+test("rejects inherited constructor names that were not registered", () => {
+	class Store extends Exome {
+		public child?: Exome;
+	}
+	const target = new Store();
+	const state = JSON.stringify({
+		$$exome_id: "Store-1",
+		child: {
+			$$exome_id: "constructor-1",
+			value: "untrusted",
+		},
+	});
+
+	assert.throws(() => loadState(target, state));
+	assert.is(target.child, undefined);
+});
+
+test("loads constructor names that were explicitly registered", () => {
+	class Child extends Exome {
+		public value = "";
+	}
+	class Store extends Exome {
+		public child?: Child;
+	}
+	const target = new Store();
+	const state = JSON.stringify({
+		$$exome_id: "Store-1",
+		child: {
+			$$exome_id: "constructor-1",
+			value: "trusted",
+		},
+	});
+
+	registerLoadable({ constructor: Child });
+	loadState(target, state);
+
+	assert.instance(target.child, Child);
+	assert.equal(target.child?.value, "trusted");
+});
+
 test("assigns nested property to Exome instance", () => {
 	class Person extends Exome {
 		public name?: string;
@@ -329,7 +369,6 @@ test("rejects unsafe root properties without changing the store", () => {
 		'"constructor":null',
 		'"increment":null',
 		'"doubled":10',
-		'"unknown":true',
 	];
 
 	for (const unsafeProperty of unsafeProperties) {

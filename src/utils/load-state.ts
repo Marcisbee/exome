@@ -39,34 +39,21 @@ const validateStateGraph = (value: any): void => {
 	}
 };
 
-const getLoadableFields = (instance: Exome): Set<string> => {
-	const fields = new Set<string>();
-
-	for (const key of Object.keys(instance)) {
-		const descriptor = Object.getOwnPropertyDescriptor(instance, key);
-
-		if (
-			descriptor &&
-			"value" in descriptor &&
-			descriptor.writable &&
-			typeof descriptor.value !== "function"
-		) {
-			fields.add(key);
-		}
-	}
-
-	return fields;
-};
-
 const validateStateFields = (
 	instance: Exome,
 	state: SerializedExome,
 	name: string,
 ): void => {
-	const fields = getLoadableFields(instance);
-
 	for (const key of Object.keys(state)) {
-		if (key !== "$$exome_id" && !fields.has(key)) {
+		if (key === "$$exome_id") continue;
+		const own = Object.getOwnPropertyDescriptor(instance, key);
+		const writable = own
+			? own.enumerable &&
+				"value" in own &&
+				own.writable &&
+				typeof own.value !== "function"
+			: !(key in instance) && Object.isExtensible(instance);
+		if (!writable) {
 			throw new Error(
 				`State cannot be loaded! "${key}" is not a loadable state property on "${name}".`,
 			);
@@ -126,9 +113,7 @@ const reviveStateValue = (
 	}
 
 	if (Array.isArray(value)) {
-		return value.map((item) =>
-			reviveStateValue(item, instances, pendingState),
-		);
+		return value.map((item) => reviveStateValue(item, instances, pendingState));
 	}
 
 	if (isSerializedExome(value)) {
@@ -163,7 +148,18 @@ const reviveStateValue = (
 
 const assignState = (instance: Exome, state: Map<string, any>): void => {
 	for (const [key, value] of state) {
-		Object.defineProperty(instance, key, { value });
+		Object.defineProperty(
+			instance,
+			key,
+			hasOwn(instance, key)
+				? { value }
+				: {
+						value,
+						writable: true,
+						enumerable: true,
+						configurable: true,
+					},
+		);
 	}
 };
 
@@ -281,12 +277,9 @@ export const loadState = (store: Exome, state: string): any => {
 		}
 	}
 
-	const previousState = new Map<string, PropertyDescriptor>();
+	const previousState = new Map<string, PropertyDescriptor | undefined>();
 	for (const key of Object.keys(data)) {
-		previousState.set(
-			key,
-			Object.getOwnPropertyDescriptor(store, key) as PropertyDescriptor,
-		);
+		previousState.set(key, Object.getOwnPropertyDescriptor(store, key));
 	}
 
 	const after = runMiddleware(store, "LOAD_STATE", []);
@@ -299,7 +292,8 @@ export const loadState = (store: Exome, state: string): any => {
 		updateAll();
 	} catch (error) {
 		for (const [key, descriptor] of previousState) {
-			Object.defineProperty(store, key, descriptor);
+			if (descriptor) Object.defineProperty(store, key, descriptor);
+			else Reflect.deleteProperty(store, key);
 		}
 		throw error;
 	}
