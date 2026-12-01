@@ -1,4 +1,4 @@
-import { Exome, addMiddleware, getExomeId, update } from "../src/exome";
+import { Exome, addMiddleware, update } from "../src/exome";
 import { unstableExomeDevtools } from "exome/devtools";
 
 addMiddleware(
@@ -70,49 +70,64 @@ interface ActionStatusCacheObject {
 	unsubscribe: () => void;
 }
 
-const actionStatusCache: Record<string, ActionStatusCacheObject> = {};
+const actionStatusCache = new WeakMap<
+	Exome,
+	Map<PropertyKey, ActionStatusCacheObject>
+>();
 function getActionStatus<T extends Exome>(store: T, action: keyof T) {
-	const key = getExomeId(store) + ":" + (action as string);
-	let cached = actionStatusCache[key];
+	let storeCache = actionStatusCache.get(store);
+	if (!storeCache) {
+		storeCache = new Map();
+		actionStatusCache.set(store, storeCache);
+	}
+
+	const cached = storeCache.get(action);
 
 	if (cached) {
 		return cached;
 	}
 
-	cached = actionStatusCache[key] = {
+	const status: ActionStatusCacheObject = {
 		loading: false,
 		error: false,
 		unsubscribe() {
 			unsubscribe();
-			actionStatusCache[key] = undefined as any;
+			if (storeCache.get(action) !== status) {
+				return;
+			}
+			storeCache.delete(action);
+			if (storeCache.size === 0) {
+				actionStatusCache.delete(store);
+			}
 		},
 	};
+	storeCache.set(action, status);
 
 	let actionIndex = 0;
 
 	const unsubscribe = addMiddleware((instance, targetAction, payload) => {
-		if (instance !== store || targetAction !== action || !cached) {
+		if (instance !== store || targetAction !== action) {
 			return;
 		}
 
 		actionIndex++;
 		const currentActionIndex = actionIndex;
-		cached.loading = true;
-		cached.error = false;
+		status.loading = true;
+		status.error = false;
 
 		update(instance);
 
 		return (error) => {
-			if (currentActionIndex !== actionIndex || !cached) {
+			if (currentActionIndex !== actionIndex) {
 				return;
 			}
 
-			cached.loading = false;
-			cached.error = error || false;
+			status.loading = false;
+			status.error = error || false;
 
 			update(instance);
 		};
 	});
 
-	return cached;
+	return status;
 }

@@ -2,7 +2,7 @@ import proxyquire from "proxyquire";
 import { suite } from "uvu";
 import assert from "uvu/assert";
 
-import { Exome, addMiddleware, getExomeId, update } from "./exome.ts";
+import { Exome, addMiddleware, setExomeId, update } from "./exome.ts";
 import { middleware } from "./middleware.ts";
 
 const { getActionStatus } = proxyquire
@@ -10,7 +10,6 @@ const { getActionStatus } = proxyquire
 	.load<typeof import("./utils.ts")>("./utils.ts", {
 		exome: {
 			Exome,
-			getExomeId,
 			addMiddleware,
 			update,
 		},
@@ -49,6 +48,78 @@ const { getActionStatus } = proxyquire
 		const test2run1_1 = getActionStatus(test2, "run1");
 
 		assert.not(test1run1_1 === test2run1_1);
+	});
+
+	test("isolates stores with the same custom id", async () => {
+		class TestStore extends Exome {
+			constructor(
+				private result: string,
+				private fails = false,
+			) {
+				super();
+			}
+
+			public async run() {
+				if (this.fails) {
+					throw new Error(this.result);
+				}
+				return this.result;
+			}
+		}
+		const test1 = new TestStore("first response");
+		const test2 = new TestStore("second error", true);
+		setExomeId(test1, "shared");
+		setExomeId(test2, "shared");
+
+		const test1Status = getActionStatus<Error, TestStore, string>(
+			test1,
+			"run",
+		);
+		const test2Status = getActionStatus<Error, TestStore, string>(
+			test2,
+			"run",
+		);
+
+		assert.not(test1Status === test2Status);
+
+		const test1Promise = test1.run();
+		assert.equal(test1Status.loading, true);
+		assert.equal(test2Status.loading, false);
+
+		await test1Promise;
+		assert.equal(test1Status.response, "first response");
+		assert.equal(test2Status.response, undefined);
+
+		const test2Promise = test2.run();
+		assert.equal(test1Status.loading, false);
+		assert.equal(test2Status.loading, true);
+
+		try {
+			await test2Promise;
+		} catch (_) {}
+
+		assert.equal(test1Status.error, false);
+		assert.equal(test1Status.response, "first response");
+		assert.instance(test2Status.error, Error);
+		assert.equal(String(test2Status.error), "Error: second error");
+		assert.equal(test2Status.response, undefined);
+	});
+
+	test("isolates teardown for stores with the same custom id", () => {
+		class TestStore extends Exome {
+			public async run() {}
+		}
+		const test1 = new TestStore();
+		const test2 = new TestStore();
+		setExomeId(test1, "shared");
+		setExomeId(test2, "shared");
+		const test1Status = getActionStatus(test1, "run");
+		const test2Status = getActionStatus(test2, "run");
+
+		test1Status.unsubscribe();
+
+		assert.not(test1Status === getActionStatus(test1, "run"));
+		assert.ok(test2Status === getActionStatus(test2, "run"));
 	});
 
 	test("returns same instance if not unsubscribed", () => {
