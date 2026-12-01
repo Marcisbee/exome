@@ -6,9 +6,8 @@ import assert from "uvu/assert";
 import { Exome, addMiddleware, update } from "./exome.ts";
 import { middleware } from "./middleware.ts";
 
-const { getActionStatus } = proxyquire
-	.noCallThru()
-	.load<typeof import("./utils.ts")>("./utils.ts", {
+const loadUtils = () =>
+	proxyquire.noCallThru().load<typeof import("./utils.ts")>("./utils.ts", {
 		exome: {
 			Exome,
 			addMiddleware,
@@ -18,6 +17,10 @@ const { getActionStatus } = proxyquire
 
 {
 	const test = suite("getActionStatus");
+	let getActionStatus: typeof import("./utils.ts").getActionStatus;
+	test.before(() => {
+		({ getActionStatus } = loadUtils());
+	});
 
 	test("exports `getActionStatus`", () => {
 		assert.ok(getActionStatus);
