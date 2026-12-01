@@ -71,14 +71,8 @@ const { getActionStatus } = proxyquire
 		setExomeId(test1, "shared");
 		setExomeId(test2, "shared");
 
-		const test1Status = getActionStatus<Error, TestStore, string>(
-			test1,
-			"run",
-		);
-		const test2Status = getActionStatus<Error, TestStore, string>(
-			test2,
-			"run",
-		);
+		const test1Status = getActionStatus<Error, TestStore, string>(test1, "run");
+		const test2Status = getActionStatus<Error, TestStore, string>(test2, "run");
 
 		assert.not(test1Status === test2Status);
 
