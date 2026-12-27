@@ -26,27 +26,42 @@ export const addMiddleware = (fn: Middleware): (() => void) => {
 	};
 };
 
+// Keep the callbacks from the start of the action, even if the middleware
+// registrations change before an async action finishes.
+export function startMiddleware(parent: Exome, key: string, args: any[]) {
+	if (!middleware.length) return;
+	return middleware.map((fn) => fn(parent, key, args));
+}
+
+export function finishMiddleware(
+	parent: Exome,
+	key: string,
+	after: ReturnType<typeof startMiddleware>,
+	error?: Error,
+	response?: any,
+) {
+	if (key !== "NEW") update(parent);
+	if (!after) return;
+
+	const length = after.length;
+	for (let i = 0; i < length; i++) {
+		if (typeof after[i] === FUNCTION) {
+			(after[i] as (error?: Error, response?: any) => void)(error, response);
+		}
+	}
+}
+
 /**
- * Triggers middleware for particular store instance to be called.
- * When return function gets called, it maks that the middleware action
- * was completed with or without errors.
+ * Triggers middleware for a store and returns a callback to complete the action.
  */
 export const runMiddleware = (
 	parent: Parameters<Middleware>[0],
 	key: Parameters<Middleware>[1],
 	args: Parameters<Middleware>[2],
 ): ((error?: Error, response?: any) => void) => {
-	const after = middleware.map((middleware) => middleware(parent, key, args));
+	const after = startMiddleware(parent, key, args);
 
 	return (error?: Error, response?: any) => {
-		if (key !== "NEW") update(parent);
-
-		let x = 0;
-		const l = after.length;
-		while (x < l) {
-			typeof after[x] === FUNCTION &&
-				(after[x] as (error?: Error, response?: any) => void)(error, response);
-			++x;
-		}
+		finishMiddleware(parent, key, after, error, response);
 	};
 };

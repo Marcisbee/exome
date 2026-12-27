@@ -6,6 +6,7 @@ import { Exome } from "./constructor";
 import { middleware, runMiddleware } from "./middleware";
 
 import { onAction } from "./on-action";
+import { subscribe } from "./subscribe";
 
 test.before.each(() => {
 	middleware.splice(0, 100);
@@ -417,6 +418,54 @@ test("calls custom async action correctly with response", async () => {
 		undefined,
 		"Test response in action",
 	]);
+});
+
+test("pending actions keep their original middleware and notify current subscribers first", async () => {
+	class Store extends Exome {
+		async read() {
+			return 42;
+		}
+	}
+
+	const store = new Store();
+	const events: string[] = [];
+	const first = store.read();
+	const stop = onAction(
+		Store,
+		"read",
+		(_store, _action, _args, error, result) => {
+			assert.is(error, undefined);
+			events.push(`after ${result}`);
+		},
+	);
+	const second = store.read();
+	stop();
+	const unsubscribe = subscribe(store, () => events.push("update"));
+	try {
+		assert.equal(events, []);
+		assert.equal(await Promise.all([first, second]), [42, 42]);
+		assert.equal(events, ["update", "update", "after 42"]);
+	} finally {
+		unsubscribe();
+	}
+});
+
+test("manual completion still updates subscribers without middleware, except for NEW", () => {
+	const store = new Exome();
+	const finish = runMiddleware(store, "save", []);
+	const finishNew = runMiddleware(store, "NEW", []);
+	const listener = fake();
+	const unsubscribe = subscribe(store, listener);
+	try {
+		finishNew();
+		assert.is(listener.callCount, 0);
+		finish();
+		assert.is(listener.callCount, 1);
+		finish(new Error("failed"));
+		assert.is(listener.callCount, 2);
+	} finally {
+		unsubscribe();
+	}
 });
 
 test("unsubscribes correctly", () => {
