@@ -3,7 +3,12 @@ import { test } from "uvu";
 import assert from "uvu/assert";
 
 import { Exome } from "./constructor";
-import { middleware, runMiddleware } from "./middleware";
+import {
+	addMiddleware,
+	middleware,
+	runMiddleware,
+	startMiddleware,
+} from "./middleware";
 
 import { onAction } from "./on-action";
 import { subscribe } from "./subscribe";
@@ -374,7 +379,7 @@ test("calls custom async action correctly with error", async () => {
 		await person.rename("Jane");
 		assert.unreachable("should have thrown");
 	} catch (err) {
-		assert.instance(err, Error);
+		assert.ok(err instanceof Error);
 		assert.match(err.message, "Test error in action");
 	}
 
@@ -418,6 +423,83 @@ test("calls custom async action correctly with response", async () => {
 		undefined,
 		"Test response in action",
 	]);
+});
+
+test("unmatched and before-only listeners leave no completion array", () => {
+	class Root extends Exome {}
+	class Item extends Exome {
+		add(n: number) {
+			return n + 1;
+		}
+		clear() {}
+	}
+
+	const miss = fake();
+	onAction(Root, "NEW", miss);
+	const item = new Item();
+	assert.is(startMiddleware(item, "add", [1]), undefined);
+
+	const before = fake();
+	onAction(Item, "clear", miss);
+	onAction(Item, "add", before, "before");
+	assert.is(startMiddleware(item, "add", [2]), undefined);
+
+	const listener = fake();
+	const unsubscribe = subscribe(item, listener);
+	try {
+		assert.is(item.add(3), 4);
+		assert.is(listener.callCount, 1);
+		assert.is(miss.callCount, 0);
+		assert.equal(before.args, [
+			[item, "add", [2]],
+			[item, "add", [3]],
+		]);
+	} finally {
+		unsubscribe();
+	}
+});
+
+test("mixed middleware preserves the completion receiver and callback order", () => {
+	const store = new Exome();
+	const events: string[] = [];
+	function first(this: unknown[]) {
+		assert.is(this.length, 5);
+		assert.equal(Object.keys(this), ["0", "1", "2", "3"]);
+		assert.is(this[0], undefined);
+		assert.is(this[1], first);
+		assert.is(this[2], undefined);
+		events.push("first");
+	}
+	onAction(Exome, "NEW", () => assert.unreachable());
+	addMiddleware(() => first);
+	addMiddleware(() => stopLast());
+	onAction(Exome, null, () => events.push("last"));
+	const stopLast = addMiddleware(() => assert.unreachable());
+	const finish = runMiddleware(store, "save", []);
+	assert.equal(events, []);
+	finish();
+	assert.equal(events, ["first", "last"]);
+});
+
+test("dispatch observes removals but stops at the original registration count", () => {
+	const store = new Exome();
+	const events: string[] = [];
+	const stopFirst = addMiddleware(() => {
+		events.push("first");
+		stopFirst();
+		addMiddleware(() => {
+			events.push("replacement");
+		});
+		addMiddleware(() => assert.unreachable());
+		return () => events.push("after first");
+	});
+	// Removing the first entry shifts the next one into the visited slot.
+	addMiddleware(() => assert.unreachable());
+	addMiddleware(() => {
+		events.push("third");
+	});
+	runMiddleware(store, "save", [])();
+	assert.equal(events, ["first", "third", "replacement", "after first"]);
 });
 
 test("pending actions keep their original middleware and notify current subscribers first", async () => {

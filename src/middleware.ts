@@ -26,11 +26,25 @@ export const addMiddleware = (fn: Middleware): (() => void) => {
 	};
 };
 
-// Keep the callbacks from the start of the action, even if the middleware
-// registrations change before an async action finishes.
 export function startMiddleware(parent: Exome, key: string, args: any[]) {
-	if (!middleware.length) return;
-	return middleware.map((fn) => fn(parent, key, args));
+	// Like Array.map, bound the pass by the original length but read live
+	// entries. Middleware can add or remove registrations during dispatch.
+	const length = middleware.length;
+	let after: ReturnType<Middleware>[] | undefined;
+	for (let i = 0; i < length && i < middleware.length; i++) {
+		const fn = middleware[i];
+		const callback = fn(parent, key, args);
+		if (callback === undefined && !after) continue;
+
+		// Allocate only on the first result. Completion callbacks receive this
+		// array as their `this`, so preserve the original slots, even on a miss.
+		if (!after) {
+			after = new Array(length);
+			for (let j = 0; j < i; j++) after[j] = undefined;
+		}
+		after[i] = callback;
+	}
+	return after;
 }
 
 export function finishMiddleware(
