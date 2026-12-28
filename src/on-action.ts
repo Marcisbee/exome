@@ -27,6 +27,12 @@ export const onAction = <
 	) => void,
 	type: "before" | "after" = "after",
 ): Unsubscribe => {
+	// Capture the payload in a closure only for matching after listeners.
+	const createAfterCallback =
+		(instance: T, key: string, args: any[]) =>
+		(error?: Error, response?: any) =>
+			callback(instance, key as any, args as any, error, response);
+
 	return addMiddleware((instance, targetAction, payload) => {
 		if (
 			!(
@@ -42,7 +48,6 @@ export const onAction = <
 			return;
 		}
 
-		return (error, response) =>
-			callback(instance, targetAction as any, payload as any, error, response);
+		return createAfterCallback(instance, targetAction, payload);
 	});
 };

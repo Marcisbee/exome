@@ -50,9 +50,9 @@ export const subscribe = <T extends Exome>(
  * Sends update event to specific store instance.
  */
 export const update = (store: Exome): void => {
-	for (const fn of subscriptions.get(store)?.values() || []) {
-		fn();
-	}
+	const set = subscriptions.get(store);
+	if (!set) return;
+	for (const fn of set) fn();
 };
 
 /**

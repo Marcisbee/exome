@@ -1,6 +1,6 @@
-import { CONSTRUCTOR, exomeId, exomeName } from "./constants.ts";
+import { CONSTRUCTOR, FUNCTION, exomeId, exomeName } from "./constants.ts";
 import { createID } from "./create-id.ts";
-import { runMiddleware } from "./middleware.ts";
+import { finishMiddleware, startMiddleware } from "./middleware.ts";
 import { wrapper } from "./utils/wrapper.ts";
 
 const idValue = Symbol();
@@ -34,10 +34,12 @@ export class Exome {
 		this[idValue] = name + "-" + createID();
 		// Shared accessors only rebuild the ID when registration changes its name.
 		this[idName] = name;
-		const after = runMiddleware(this, "NEW", []);
-
-		// Run this code after child constructor to get all the parameters right.
-		Promise.resolve().then(after as any);
+		const after = startMiddleware(this, "NEW", []);
+		// NEW has no subscriber update. Only retain the store past the child
+		// constructor when a middleware actually needs the initialized instance.
+		if (after?.some((fn) => typeof fn === FUNCTION)) {
+			Promise.resolve().then(() => finishMiddleware(this, "NEW", after));
+		}
 
 		return wrapper(this);
 	}

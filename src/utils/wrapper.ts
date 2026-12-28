@@ -1,6 +1,6 @@
 import { CONSTRUCTOR, FUNCTION } from "../constants.ts";
 import type { Exome } from "../constructor.ts";
-import { runMiddleware } from "../middleware.ts";
+import { finishMiddleware, startMiddleware } from "../middleware.ts";
 
 export function getAllPropertyNames(obj: any) {
 	const props = [];
@@ -20,6 +20,25 @@ export function getAllPropertyNames(obj: any) {
 	return props;
 }
 
+function finishAsyncAction(
+	output: Promise<any>,
+	parent: Exome,
+	key: string,
+	after: ReturnType<typeof startMiddleware>,
+) {
+	return new Promise<any>((resolve, reject) => {
+		output
+			.then((result) => {
+				finishMiddleware(parent, key, after, undefined, result);
+				resolve(result);
+			})
+			.catch((error) => {
+				reject(error);
+				finishMiddleware(parent, key, after, error);
+			});
+	});
+}
+
 export const wrapper = <T extends Exome>(parent: T): T => {
 	const properties = getAllPropertyNames(parent);
 
@@ -28,23 +47,18 @@ export const wrapper = <T extends Exome>(parent: T): T => {
 
 		if (typeof value === FUNCTION) {
 			(parent as any)[key] = (...args: any) => {
-				const middleware = runMiddleware(parent, key, args);
+				const after = startMiddleware(parent, key, args);
 				try {
 					const output = value.apply(parent, args);
 
 					if (output && typeof output.then === FUNCTION) {
-						return new Promise<any>((resolve, reject) => {
-							(output as Promise<any>)
-								.then(
-									(result) => (middleware(undefined, result), resolve(result)),
-								)
-								.catch((error) => (reject(error), middleware(error)));
-						});
+						return finishAsyncAction(output, parent, key, after);
 					}
 
-					return middleware(undefined, output), output;
+					finishMiddleware(parent, key, after, undefined, output);
+					return output;
 				} catch (error) {
-					middleware(error as Error);
+					finishMiddleware(parent, key, after, error as Error);
 					throw error;
 				}
 			};
